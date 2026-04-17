@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -367,14 +366,6 @@ func checkAnthropicPassthrough(ctx *fasthttp.RequestCtx, bifrostCtx *schemas.Bif
 		}
 	}
 
-	// Check for route label in the last user message (e.g., "[gpt] explain X").
-	// If a label is found, store it in context and skip passthrough so the
-	// router plugin can rewrite provider/model during PreLLMHook.
-	if label := extractRouteLabel(req); label != "" {
-		bifrostCtx.SetValue(schemas.BifrostContextKey("route_label"), label)
-		return nil
-	}
-
 	// Check if anthropic oauth headers are present
 	if shouldUsePassthrough(bifrostCtx, provider, model, "") {
 		bifrostCtx.SetValue(schemas.BifrostContextKeyUseRawRequestBody, true)
@@ -402,51 +393,6 @@ func checkAnthropicPassthrough(ctx *fasthttp.RequestCtx, bifrostCtx *schemas.Bif
 		}
 	}
 	return nil
-}
-
-// routeLabelRegex matches a bracket-enclosed word at the start of a message,
-// e.g. "[gpt] explain X" captures "gpt".
-var routeLabelRegex = regexp.MustCompile(`^\[(\w+)\]\s*`)
-
-// extractRouteLabel inspects the last user message in an Anthropic request.
-// It returns the lowercase label if the message starts with "[label]", or ""
-// if no label is found. Handles both string and content-block message formats.
-func extractRouteLabel(req interface{}) string {
-	r, ok := req.(*anthropic.AnthropicMessageRequest)
-	if !ok || len(r.Messages) == 0 {
-		return ""
-	}
-
-	// Walk backwards to find the last user message.
-	for i := len(r.Messages) - 1; i >= 0; i-- {
-		if r.Messages[i].Role != anthropic.AnthropicMessageRoleUser {
-			continue
-		}
-		text := extractAnthropicMessageText(&r.Messages[i])
-		if text == "" {
-			return ""
-		}
-		matches := routeLabelRegex.FindStringSubmatch(text)
-		if len(matches) < 2 {
-			return ""
-		}
-		return strings.ToLower(matches[1])
-	}
-	return ""
-}
-
-// extractAnthropicMessageText returns the text content of an Anthropic message,
-// handling both the string and content-block representations.
-func extractAnthropicMessageText(msg *anthropic.AnthropicMessage) string {
-	if msg.Content.ContentStr != nil {
-		return *msg.Content.ContentStr
-	}
-	for _, block := range msg.Content.ContentBlocks {
-		if block.Text != nil {
-			return *block.Text
-		}
-	}
-	return ""
 }
 
 // shouldUsePassthrough checks if the request should be sent to the passthrough endpoint.
